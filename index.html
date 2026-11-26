@@ -219,6 +219,19 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .fc-row:first-child{border-top:0}
 .fc-row .small{grid-column:1/-1}
 
+/* próximo mês */
+.pm-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.pm-head input{font:inherit;color:var(--ink);background:transparent;border:1px dashed var(--line);border-radius:6px;padding:3px 8px;width:160px;min-width:0}
+.tl{display:grid}
+.tl-row{display:grid;grid-template-columns:2.6rem minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.tl-row:first-child{border-top:0}
+.tl-row .d{font-family:var(--f-num);color:var(--muted);font-size:13px}
+.tl-row .n{min-width:0;overflow-wrap:anywhere}
+.tl-row button.n{background:none;border:0;padding:0;text-align:left;font:inherit;color:inherit}
+.tl-row .v{font-family:var(--f-num);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.tl-row .acc{grid-column:2/-1;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tl-row.start{background:var(--accent-soft);border-radius:8px;padding:10px;border-top:0;margin-bottom:6px}
+
 /* histórico */
 .hist-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
 .hist-sum>div{padding:14px 16px;display:grid;gap:4px;border-left:1px solid var(--line)}
@@ -335,13 +348,16 @@ if(!Array.isArray(S.categorias)) S.categorias = [];
 if(!Array.isArray(S.envelopes)) S.envelopes = [];
 if(!Array.isArray(S.historico)) S.historico = [];
 if(!Array.isArray(S.lancamentos)) S.lancamentos = [];
+if(!S.proximo || typeof S.proximo!=="object") S.proximo = {nome:"", itens:[], faturas:{}};
+if(!Array.isArray(S.proximo.itens)) S.proximo.itens = [];
+if(!S.proximo.faturas) S.proximo.faturas = {};
 const showPaid = new Set();
 let ultimaForma = "pix", ultimaCat = "";
 let notaFiltro = "todas";
 const TIPOS = {comprar:"Quero comprar", economizar:"Economizar", lembrete:"Lembrete", ideia:"Ideia"};
 if(!S.metas || typeof S.metas!=="object") S.metas = {gastoMax:null, economia:null, reserva:null};
 let view = "contas";
-try{ const sv=sessionStorage.getItem("contas-view"); if(["geral","notas","limites","envelopes","historico","gastos"].includes(sv)) view=sv; }catch(_){}
+try{ const sv=sessionStorage.getItem("contas-view"); if(["geral","notas","limites","envelopes","historico","gastos","proximo"].includes(sv)) view=sv; }catch(_){}
 const restante = p => Math.max(0,(p.parcelas||0)-(p.atual||0))*(Number(p.valor)||0);
 let dirty = false, saving = false, saveMsg = "", modal = null, artifactApi = undefined;
 
@@ -420,8 +436,8 @@ function render(){
     </div>
     <div class="actions">
       ${view==="contas"
-        ? '<button class="btn primary" data-act="new-gasto">+ Gasto</button><button class="btn" data-act="new">+ Nova conta</button><button class="btn" data-act="go-limites">Limites do mês</button><button class="btn" data-act="close">Fechar mês</button>'
-        : `<button class="btn" data-act="go-contas">← Contas</button>${view==="geral"||view==="limites"?'<button class="btn" data-act="metas">Editar metas</button>':""}${view==="limites"?'<button class="btn" data-act="new-cat">+ Categoria</button>':""}${view==="envelopes"?'<button class="btn" data-act="new-env">+ Envelope</button>':""}${view==="historico"?'<button class="btn" data-act="new-hist">+ Mês anterior</button>':""}${view==="gastos"?'<button class="btn primary" data-act="new-gasto">+ Gasto</button>':""}`}
+        ? '<button class="btn primary" data-act="new-gasto">+ Gasto</button><button class="btn" data-act="new">+ Nova conta</button><button class="btn" data-act="go-proximo">Próximo mês</button><button class="btn" data-act="go-limites">Limites do mês</button><button class="btn" data-act="close">Fechar mês</button>'
+        : `<button class="btn" data-act="go-contas">← Contas</button>${view==="geral"||view==="limites"?'<button class="btn" data-act="metas">Editar metas</button>':""}${view==="limites"?'<button class="btn" data-act="new-cat">+ Categoria</button>':""}${view==="envelopes"?'<button class="btn" data-act="new-env">+ Envelope</button>':""}${view==="historico"?'<button class="btn" data-act="new-hist">+ Mês anterior</button>':""}${view==="gastos"?'<button class="btn primary" data-act="new-gasto">+ Gasto</button>':""}${view==="proximo"?'<button class="btn primary" data-act="pm-add-sai">+ Pagamento</button><button class="btn" data-act="pm-add-entra">+ Entrada</button>':""}`}
     </div>
   </header>
   ${drawerHTML()}`;
@@ -431,6 +447,7 @@ function render(){
   if(view==="envelopes"){ h += envelopesHTML(); finish(h); return; }
   if(view==="historico"){ h += historicoHTML(); finish(h); return; }
   if(view==="gastos"){ h += gastosHTML(); finish(h); return; }
+  if(view==="proximo"){ h += proximoHTML(); finish(h); return; }
   h += `
   <section class="result" aria-label="Resumo do mês">
     <div><span class="label">Entra no mês</span><span class="v">${brl(t.entra)}</span><span class="sub">${days.map(d=>"dia "+dd(d)).join(" + ")}</span></div>
@@ -749,6 +766,101 @@ function gastoEditor(){
   }});
 }
 
+/* ---------- próximo mês ---------- */
+function planoProximo(){
+  const rows = [];
+  S.receitas.filter(r=>!r.unica).forEach(r=>rows.push({dia:r.dia, nome:r.nome, valor:+Number(r.valor||0), tipo:"entra", fonte:"rec", id:r.id}));
+  S.contas.forEach(c=>{
+    if(c.tipo==="fixa") rows.push({dia:c.pagaCom||c.dia||1, venc:c.dia, nome:c.nome, valor:-(Number(c.valor)||0), tipo:"sai", fonte:"conta", id:c.id, estimado:c.estimado});
+    else if(c.tipo==="parcelado" && c.parcelas && ((c.pagas||0)+(c.pago?1:0)) < c.parcelas){ const n=(c.pagas||0)+(c.pago?1:0)+1; rows.push({dia:c.pagaCom||c.dia||1, venc:c.dia, nome:`${c.nome} (${n}/${c.parcelas})`, valor:-(Number(c.valor)||0), tipo:"sai", fonte:"conta", id:c.id}); }
+  });
+  S.cartoes.forEach(k=>{
+    const pf = proximaFatura(k.id), real = S.proximo.faturas[k.id];
+    if(!(pf.total>0) && real==null) return;
+    const bill = S.contas.find(c=>c.tipo==="cartao" && c.cartao===k.id);
+    rows.push({dia: bill ? (bill.pagaCom||bill.dia||5) : 5, venc: bill && bill.dia, nome:`Fatura ${k.nome}`, valor:-(real!=null?real:pf.total), tipo:"sai", fonte:"fatura", id:k.id, estimado: real==null, prev: pf.total});
+  });
+  S.proximo.itens.forEach(i=>rows.push({dia:i.dia||1, nome:i.nome, valor:(i.tipo==="entra"?1:-1)*(Number(i.valor)||0), tipo:i.tipo, fonte:"item", id:i.id, incerto:i.incerto}));
+  rows.sort((a,b)=>a.dia-b.dia || (a.tipo==="entra"?-1:1) - (b.tipo==="entra"?-1:1));
+  return rows;
+}
+function proximoHTML(){
+  const t = totals();
+  const inicio = t.comReserva;
+  const rows = planoProximo();
+  const entra = rows.filter(r=>r.valor>0).reduce((s,r)=>s+r.valor,0), sai = -rows.filter(r=>r.valor<0).reduce((s,r)=>s+r.valor,0);
+  const incerto = rows.filter(r=>r.incerto).reduce((s,r)=>s+r.valor,0);
+  const fim = inicio + entra - sai;
+  let acc = inicio;
+  const lines = rows.map(r=>{ acc += r.valor; const pos = r.valor>=0;
+    const chips = [r.fonte==="fatura"?(r.estimado?'<span class="chip est">Previsão</span>':'<span class="chip card">Valor real</span>'):"", r.incerto?'<span class="chip est">Não confirmado</span>':"", r.estimado&&r.fonte==="conta"?'<span class="chip est">Estimado</span>':"", r.venc&&r.venc!==r.dia?`<span>vence dia ${dd(r.venc)}</span>`:""].join("");
+    const nameEl = (r.fonte==="item"||r.fonte==="fatura") ? `<button class="n" data-pm="${r.fonte}:${r.id}">${esc(r.nome)}</button>` : `<span class="n">${esc(r.nome)}</span>`;
+    return `<div class="tl-row"><span class="d">${dd(r.dia)}</span>${nameEl}<span class="v ${pos?"pos":""}">${pos?"+ ":"− "}${brl(Math.abs(r.valor))}</span>
+      <span class="acc"><span class="meta">${chips}</span><span class="num ${acc>=0?"":"neg"}">saldo ${acc>=0?"":"− "}${brl(Math.abs(acc))}</span></span></div>`; }).join("");
+  return `
+  <section class="hist-sum" aria-label="Resumo do próximo mês">
+    <div><span class="label">Começa com</span><span class="v">${brl(inicio)}</span><span class="small">sobra prevista deste mês + guardado</span></div>
+    <div><span class="label">Entra</span><span class="v pos">${brl(entra)}</span><span class="small">${incerto>0?`${brl(incerto)} não confirmado`:"recebimentos e extras"}</span></div>
+    <div><span class="label">Sai</span><span class="v">${brl(sai)}</span><span class="small">contas, faturas e pagamentos planejados</span></div>
+    <div><span class="label">Termina com</span><span class="v ${fim>=0?"pos":"neg"}">${fim>=0?"":"− "}${brl(Math.abs(fim))}</span><span class="small">${incerto>0?`sem o não confirmado: ${brl(fim-incerto)}`:"antes dos gastos do dia a dia"}</span></div>
+  </section>
+  <div class="panel"><div class="panel-head"><div class="pm-head"><h2>Planejando</h2><input id="pm-nome" value="${esc(S.proximo.nome||"")}" placeholder="ex.: Dezembro" aria-label="Nome do próximo mês"></div></div>
+    <p class="small" style="margin:0">Recebimentos, contas fixas e faturas vêm do mês atual. Toque numa fatura para colocar o valor real, e use + Pagamento / + Entrada para o que é só do próximo mês (antecipações, 13º, bônus…). Ao fechar o mês atual, tudo isso vira o mês novo.</p>
+    <div class="tl">
+      <div class="tl-row start"><span class="d">—</span><span class="n"><strong>Começa com</strong> <span class="small">(${esc(S.ciclo||"mês atual")}: sobra prevista + guardado)</span></span><span class="v">${brl(inicio)}</span></div>
+      ${lines||'<p class="note">Nada planejado ainda.</p>'}
+    </div>
+  </div>
+  <p class="disclaimer">O saldo não inclui os gastos do dia a dia (mercado, combustível, delivery…). Use o que sobrar no fim como teto para eles.</p>`;
+}
+function pmItemEditor(id, tipoNovo){
+  const isNew = !id; const it = isNew ? {nome:"", valor:null, dia:null, tipo:tipoNovo||"sai", incerto:false} : S.proximo.itens.find(x=>x.id===id);
+  openModal({html:()=>`<h2>${isNew?(it.tipo==="entra"?"Nova entrada":"Novo pagamento"):"Editar"} · próximo mês</h2>
+    <div class="field"><label for="pi-nome">O que é</label><input id="pi-nome" value="${esc(it.nome)}" placeholder="${it.tipo==="entra"?"ex.: 13º, 2ª parcela":"ex.: Antecipar PicPay Parcela"}"></div>
+    <div class="two">
+      <div class="field"><label for="pi-val">Valor (R$)</label><input id="pi-val" inputmode="decimal" value="${moneyIn(it.valor)}" placeholder="0,00"></div>
+      <div class="field"><label for="pi-dia">Dia</label><input id="pi-dia" inputmode="numeric" value="${it.dia??""}" placeholder="1 a 31"></div>
+    </div>
+    <div class="field"><label for="pi-tipo">Tipo</label><select id="pi-tipo"><option value="sai" ${it.tipo!=="entra"?"selected":""}>Pagamento (sai)</option><option value="entra" ${it.tipo==="entra"?"selected":""}>Entrada</option></select></div>
+    <label class="check"><input type="checkbox" id="pi-inc" ${it.incerto?"checked":""}> Ainda não confirmado</label>
+    <p class="err" id="pi-err" hidden></p>
+    <div class="sheet-actions"><div>${isNew?"":'<button class="btn danger" id="pi-del">Excluir</button>'}</div>
+      <div><button class="btn" id="pi-cancel">Cancelar</button><button class="btn primary" id="pi-ok">${isNew?"Adicionar":"Salvar"}</button></div></div>`,
+  bind(o){
+    const g = x => o.querySelector("#"+x), err = g("pi-err");
+    g("pi-cancel").onclick = closeModal;
+    if(g("pi-del")) g("pi-del").onclick = () => { const b=g("pi-del"); if(b.dataset.sure){ S.proximo.itens=S.proximo.itens.filter(x=>x.id!==id); change(); closeModal(); } else { b.dataset.sure="1"; b.textContent="Confirmar exclusão"; } };
+    g("pi-ok").onclick = () => {
+      const nome = g("pi-nome").value.trim(), valor = parseMoney(g("pi-val").value), dia = parseInt(g("pi-dia").value,10);
+      if(!nome){ err.textContent="Diga o que é."; err.hidden=false; return; }
+      if(!isFinite(valor) || valor<=0){ err.textContent="Digite o valor, por exemplo 321,93."; err.hidden=false; return; }
+      if(!(dia>=1 && dia<=31)){ err.textContent="O dia precisa estar entre 1 e 31."; err.hidden=false; return; }
+      const out = {nome, valor, dia, tipo:g("pi-tipo").value, incerto:g("pi-inc").checked};
+      if(isNew) S.proximo.itens.push({id:uid("pi"), ...out}); else Object.assign(it, out);
+      change(); closeModal();
+    };
+  }});
+}
+function pmFaturaEditor(cardId){
+  const k = S.cartoes.find(x=>x.id===cardId); if(!k) return;
+  const pf = proximaFatura(cardId), real = S.proximo.faturas[cardId];
+  openModal({html:()=>`<h2>Fatura ${esc(k.nome)} · próximo mês</h2>
+    <p class="note" style="margin:0">Previsão da página: ${brl(pf.total)} (assinaturas ${brl(pf.ass)} + parcelas ${brl(pf.parc)} + gastos no crédito ${brl(pf.cred)}). Se o app do banco já mostra o valor, coloque aqui.</p>
+    <div class="field"><label for="pf-val">Valor real da fatura (R$)</label><input id="pf-val" inputmode="decimal" value="${moneyIn(real)}" placeholder="vazio = usar a previsão"></div>
+    <p class="err" id="pf-err" hidden></p>
+    <div class="sheet-actions"><div></div><div><button class="btn" id="pf-cancel">Cancelar</button><button class="btn primary" id="pf-ok">Salvar</button></div></div>`,
+  bind(o){
+    const g = x => o.querySelector("#"+x);
+    g("pf-cancel").onclick = closeModal;
+    g("pf-ok").onclick = () => {
+      const raw = g("pf-val").value.trim();
+      if(!raw){ delete S.proximo.faturas[cardId]; change(); closeModal(); return; }
+      const v = parseMoney(raw); if(!isFinite(v) || v<0){ const e=g("pf-err"); e.textContent="Confira o valor, por exemplo 1.550,71."; e.hidden=false; return; }
+      S.proximo.faturas[cardId] = v; change(); closeModal();
+    };
+  }});
+}
+
 /* ---------- histórico ---------- */
 function snapshotMes(){
   const t = totals(), dd2 = cartaoDiaADia();
@@ -985,7 +1097,7 @@ function overviewHTML(){
   <p class="disclaimer">Os indicadores usam faixas de referência comuns (como até 30% da renda em parcelas). São uma ajuda para enxergar a situação, não uma recomendação financeira.</p>`;
 }
 /* ---------- menu ---------- */
-const VIEWS = {contas:"Contas do Mês", geral:"Visão geral", limites:"Limites do mês", envelopes:"Envelopes", historico:"Histórico", notas:"Notas", gastos:"Gastos do mês"};
+const VIEWS = {contas:"Contas do Mês", geral:"Visão geral", limites:"Limites do mês", envelopes:"Envelopes", historico:"Histórico", notas:"Notas", gastos:"Gastos do mês", proximo:"Próximo mês"};
 function drawerHTML(){
   const abertas = S.notas.filter(n=>!n.feito).length;
   const estouradas = S.categorias.filter(c=>sum(c.gastos||[])+lancCat(c.nome)>c.limite).length;
@@ -997,6 +1109,7 @@ function drawerHTML(){
     ${item("geral","Visão geral")}
     ${item("limites","Limites do mês", estouradas?`<span class="count" style="color:var(--bad)">${estouradas} estourou</span>`:"")}
     ${item("envelopes","Envelopes")}
+    ${item("proximo","Próximo mês", S.proximo.itens.length?`<span class="count">${S.proximo.itens.length}</span>`:"")}
     ${item("historico","Histórico", S.historico.length?`<span class="count">${S.historico.length}</span>`:"")}
     ${item("notas","Notas", abertas?`<span class="count">${abertas}</span>`:"")}
     <div class="nav-sep"></div>
@@ -1546,9 +1659,10 @@ function closeMonth(){
       <li>contas marcadas “só este mês” que já foram pagas saem da lista;</li>
       <li>os gastos anotados nos limites do mês e nos envelopes são zerados (os valores planejados continuam);</li>
       <li>as notas continuam como estão;</li>
+      <li>o que você planejou em <strong>Próximo mês</strong> (faturas reais, entradas e pagamentos) vira o mês novo;</li>
       <li>o mês fica guardado no <strong>Histórico</strong>, para comparar depois.</li></ul>
     ${pend.length?`<p class="err">${pend.length} conta(s) ainda não marcada(s) como paga(s) (${brl(sum(pend))}). Elas continuam na lista e ficam marcadas como atrasadas.</p>`:""}
-    <div class="field"><label for="m-ciclo">Nome do próximo mês</label><input id="m-ciclo" placeholder="ex.: Dezembro"></div>
+    <div class="field"><label for="m-ciclo">Nome do próximo mês</label><input id="m-ciclo" value="${esc(S.proximo.nome||"")}" placeholder="ex.: Dezembro"></div>
     <div class="sheet-actions"><div></div><div><button class="btn" id="m-cancel">Cancelar</button><button class="btn primary" id="m-ok">Fechar mês</button></div></div>`,
   bind(o){
     o.querySelector("#m-cancel").onclick = closeModal;
@@ -1559,7 +1673,7 @@ function closeMonth(){
         if(!c.pago){ next.push({...c, atrasado:c.valor!=null}); continue; }
         if(c.tipo==="avulsa") continue;
         if(c.tipo==="parcelado"){ const pagas=(c.pagas||0)+1; if(c.parcelas && pagas>=c.parcelas) continue; next.push({...c,pagas,pago:false,atrasado:false}); continue; }
-        if(c.tipo==="cartao"){ const pf = proximaFatura(c.cartao); const n = {...c, valor: Math.round(pf.total*100)/100, estimado:true, pago:false, atrasado:false}; delete n.valorPago; next.push(n); continue; }
+        if(c.tipo==="cartao"){ const pf = proximaFatura(c.cartao); const real = S.proximo.faturas[c.cartao]; const n = {...c, valor: real!=null ? real : Math.round(pf.total*100)/100, estimado: real==null, pago:false, atrasado:false}; delete n.valorPago; next.push(n); continue; }
         const n = {...c, pago:false, atrasado:false}; delete n.valorPago; next.push(n);
       }
       S.contas = next;
@@ -1568,7 +1682,12 @@ function closeMonth(){
       S.categorias = S.categorias.map(c=>({...c, gastos:[]}));
       S.envelopes = S.envelopes.map(e=>({...e, gastos:[], feito:false}));
       S.parcelamentos = S.parcelamentos.filter(p=>(p.atual||0) < (p.parcelas||0)).map(p=>({...p, atual:(p.atual||0)+1}));
-      S.ciclo = o.querySelector("#m-ciclo").value.trim() || S.ciclo;
+      const P = S.proximo;
+      P.itens.filter(i=>i.tipo==="entra").forEach(i=>S.receitas.push({id:uid("r"), nome:i.nome, dia:i.dia, valor:i.valor, unica:true}));
+      const dias = [...new Set(S.receitas.map(r=>r.dia))].sort((a,b)=>a-b);
+      P.itens.filter(i=>i.tipo!=="entra").forEach(i=>{ const pc = dias.filter(d=>d<=i.dia).pop() ?? dias[0] ?? i.dia; S.contas.push({id:uid("c"), nome:i.nome, grupo:"Pessoal", tipo:"avulsa", valor:i.valor, dia:i.dia, pagaCom:pc, pago:false, estimado:!!i.incerto}); });
+      S.ciclo = o.querySelector("#m-ciclo").value.trim() || P.nome || S.ciclo;
+      S.proximo = {nome:"", itens:[], faturas:{}};
       change(); closeModal();
     };
   }});
@@ -1579,6 +1698,7 @@ $app.addEventListener("click", e => {
   if(e.target.classList && e.target.classList.contains("drawer-ov")){ setMenu(false); return; }
   const tr = e.target.closest && e.target.closest("tr[data-hist]"); if(tr){ histDetalhe(tr.dataset.hist); return; }
   const el = e.target.closest("button"); if(!el) return;
+  if(el.dataset.pm){ const [f,id]=el.dataset.pm.split(":"); if(f==="item") pmItemEditor(id); else pmFaturaEditor(id); return; }
   if(el.dataset.togglePaid){ const d=Number(el.dataset.togglePaid); showPaid.has(d)?showPaid.delete(d):showPaid.add(d); render(); return; }
   if(el.dataset.lancDel){ S.lancamentos = S.lancamentos.filter(l=>l.id!==el.dataset.lancDel); change(); return; }
   if(el.dataset.toggle){ const c=S.contas.find(x=>x.id===el.dataset.toggle); c.pago=!c.pago; change(); return; }
@@ -1622,7 +1742,7 @@ $app.addEventListener("click", e => {
   switch(el.dataset.act){
     case "new": if(!payDays().length){ recEditor(); break; } billEditor(null); break;
     case "new-rec": setMenu(false); recEditor(); break;
-    case "go-contas": case "go-geral": case "go-limites": case "go-envelopes": case "go-historico": case "go-notas": case "go-gastos":
+    case "go-contas": case "go-geral": case "go-limites": case "go-envelopes": case "go-historico": case "go-notas": case "go-gastos": case "go-proximo":
       view = el.dataset.act.slice(3);
       try{ sessionStorage.setItem("contas-view", view); }catch(_){} render(); window.scrollTo(0,0); break;
     case "menu": setMenu(true); break;
@@ -1633,6 +1753,8 @@ $app.addEventListener("click", e => {
     case "new-env": envEditor(null); break;
     case "new-hist": histManual(); break;
     case "new-gasto": gastoEditor(); break;
+    case "pm-add-sai": pmItemEditor(null,"sai"); break;
+    case "pm-add-entra": pmItemEditor(null,"entra"); break;
     case "metas": metasEditor(); break;
     case "new-sub": subEditor(null); break;
     case "new-parc": parcEditor(null); break;
@@ -1659,7 +1781,7 @@ $app.addEventListener("click", e => {
     case "close": closeMonth(); break;
   }
 });
-$app.addEventListener("input", e => { if(e.target.id==="ciclo"){ S.ciclo = e.target.value; persist(); } });
+$app.addEventListener("input", e => { if(e.target.id==="pm-nome"){ S.proximo.nome = e.target.value; dirty=true; saveMsg=""; renderSaveBarOnly(); return; } if(e.target.id==="ciclo"){ S.ciclo = e.target.value; persist(); } });
 document.addEventListener("keydown", e => {
   if(e.key==="Escape"){ if(modal) closeModal(); else setMenu(false); }
   if(e.key==="Enter" && e.target.matches && e.target.matches("tr[data-hist]")) histDetalhe(e.target.dataset.hist);
